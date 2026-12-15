@@ -209,3 +209,29 @@ python topology_motion/serve.py
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The default server binds to
 localhost. Select a person from a frame to see the model's likely camera sightings
 and forward/backward trajectory.
+
+
+## Acknowledgments and citation
+
+This project uses the PRW dataset and builds on OSNet via Torchreid. PRW data is not
+included in this repository; obtain it from its original source under its own terms.
+
+```bibtex
+@inproceedings{zheng2017person,
+  title     = {Person Re-identification in the Wild},
+  author    = {Zheng, Liang and Zhang, Hengheng and Sun, Shaoyan and
+               Chandraker, Manmohan and Yang, Yi and Tian, Qi},
+  booktitle = {Proceedings of the IEEE Conference on Computer Vision and
+               Pattern Recognition (CVPR)},
+  year      = {2017}
+}
+
+@inproceedings{zhou2019omni,
+  title     = {Omni-Scale Feature Learning for Person Re-Identification},
+  author    = {Zhou, Kaiyang and Yang, Yongxin and Cavallaro, Andrea and
+               Xiang, Tao},
+  booktitle = {Proceedings of the IEEE/CVF International Conference on
+               Computer Vision (ICCV)},
+  year      = {2019}
+}
+```
