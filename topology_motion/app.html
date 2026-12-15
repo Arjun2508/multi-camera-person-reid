@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Multi-Camera Person Trajectory</title>
+<style>
+  :root {
+    --bg:        #f4f4f2;
+    --panel:     #ffffff;
+    --ink:       #1c1c1a;
+    --ink-soft:  #6a6a66;
+    --line:      #d6d6d2;
+    --line-soft: #e8e8e4;
+    --accent:    #1a4f8a;
+    --accent-bg: #e6eef7;
+    --warn:      #8a4b1a;
+    --ok:        #1f6b3a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+  }
+  .num { font-variant-numeric: tabular-nums;
+         font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+
+  /* ---------- layout ---------- */
+  #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+  header {
+    display: flex; align-items: baseline; gap: 24px;
+    padding: 10px 16px; background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .01em; }
+  header .sub { color: var(--ink-soft); font-size: 12px; }
+  header .spacer { flex: 1; }
+  header label { color: var(--ink-soft); margin-right: 6px; }
+  select, button {
+    font: inherit; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--line); padding: 3px 8px;
+  }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--line-soft); }
+  button:disabled { color: var(--ink-soft); cursor: default; }
+
+  main { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
+
+  /* ---------- camera grid ---------- */
+  #grid {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    grid-auto-rows: 1fr; gap: 1px; background: var(--line);
+    padding: 1px; min-height: 0; overflow: auto;
+  }
+  .cam { background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .cam .bar {
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 4px 8px; border-bottom: 1px solid var(--line-soft); font-size: 12px;
+  }
+  .cam .bar .name { font-weight: 600; }
+  .cam .bar .meta { color: var(--ink-soft); margin-left: auto; }
+  .cam .stage { position: relative; flex: 1; min-height: 0; background: #2a2a28; }
+  .cam img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .cam.stale img { opacity: .45; }
+  .cam.empty .stage::after {
+    content: "no footage at this time"; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: #8d8d88; font-size: 12px;
+  }
+  .cam.predicted { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .cam.onpath    { outline: 2px solid var(--ok); outline-offset: -2px; }
+
+  .box {
+    position: absolute; border: 1.5px solid rgba(255,255,255,.85);
+    cursor: pointer; background: rgba(255,255,255,.04);
+  }
+  .box:hover { border-color: #fff; background: rgba(255,255,255,.18); }
+  .box.tagged { border-color: #ffcf4d; border-width: 2px;
+                background: rgba(255,207,77,.22); }
+  .box.hit    { border-color: #6ee08a; border-width: 2px;
+                background: rgba(110,224,138,.22); }
+  /* Annotated in PRW but absent from the gallery, so not searchable. Shown so the
+     scene reads correctly, but deliberately not clickable. */
+  .box.untaggable { border-style: dashed; border-color: rgba(255,255,255,.35);
+                    cursor: default; background: none; }
+  .box.untaggable:hover { border-color: rgba(255,255,255,.45); background: none; }
+
+  /* ---------- side panel ---------- */
+  aside {
+    background: var(--panel); border-left: 1px solid var(--line);
+    overflow: auto; padding: 14px 16px;
+  }
+  aside h2 {
+    margin: 0 0 8px; font-size: 12px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft);
+  }
+  aside section { margin-bottom: 22px; }
+  .hint { color: var(--ink-soft); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line-soft); }
+  th { font-weight: 600; color: var(--ink-soft); font-size: 11px;
+       text-transform: uppercase; letter-spacing: .04em; }
+  td.r, th.r { text-align: right; }
+
+  .meter { position: relative; height: 14px; background: var(--line-soft); }
+  .meter > span { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+  .meter.muted > span { background: #a8a8a2; }
+
+  /* ---------- timeline ---------- */
+  .tl { border-left: 2px solid var(--line); margin-left: 6px; padding-left: 12px; }
+  .tl .ev { position: relative; padding: 6px 0; }
+  .tl .ev::before {
+    content: ""; position: absolute; left: -17px; top: 12px;
+    width: 8px; height: 8px; background: var(--line); border: 2px solid var(--panel);
+    border-radius: 50%;
+  }
+  .tl .ev.tag::before  { background: #d8a400; }
+  .tl .ev.past::before { background: #8d8d88; }
+  .tl .ev.fut::before  { background: var(--accent); }
+  .tl .ev .hd { display: flex; gap: 8px; align-items: baseline; }
+  .tl .ev .hd b { font-weight: 600; }
+  .tl .ev .hd .t { color: var(--ink-soft); margin-left: auto; }
+  .tl .ev .dt { color: var(--ink-soft); font-size: 12px; }
+  .tag-row { background: var(--accent-bg); margin: 0 -6px; padding: 6px; }
+  .verdict-ok   { color: var(--ok); }
+  .verdict-bad  { color: var(--warn); }
+
+  /* ---------- scrubber ---------- */
+  footer { background: var(--panel); border-top: 1px solid var(--line); padding: 8px 16px; }
+  .scrub { display: flex; align-items: center; gap: 12px; }
+  .scrub .btns { display: flex; gap: 4px; }
+  .track { position: relative; flex: 1; height: 30px; }
+  .ticks { position: absolute; inset: 0 0 14px 0; }
+  .ticks i { position: absolute; top: 6px; width: 1px; height: 8px; background: #c2c2bd; }
+  .win { position: absolute; top: 2px; height: 16px; background: rgba(26,79,138,.16);
+         border-left: 1px solid var(--accent); border-right: 1px solid var(--accent); }
+  input[type=range] { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; margin: 0; }
+  .clock { min-width: 190px; text-align: right; color: var(--ink-soft); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Multi-Camera Person Trajectory</h1>
+    <span class="sub">topology shortlist &rarr; ReID confirmation</span>
+    <span class="spacer"></span>
+    <span><label for="seg">Segment</label><select id="seg"></select></span>
+    <button id="clear" disabled>Clear selection</button>
+  </header>
+
+  <main>
+    <div id="grid"></div>
+    <aside>
+      <section id="panel-status">
+        <h2>Status</h2>
+        <p class="hint" id="status">Loading&hellip;</p>
+      </section>
+      <section id="panel-traj" hidden>
+        <h2>Trajectory</h2>
+        <div class="tl" id="timeline"></div>
+        <p class="hint" id="stops"></p>
+      </section>
+      <section id="panel-hyp" hidden>
+        <h2>Next-camera hypotheses</h2>
+        <table id="hyp"><thead><tr>
+          <th>Outcome</th><th class="r">Combined</th><th class="r">Topology</th><th class="r">ReID</th>
+        </tr></thead><tbody></tbody></table>
+        <p class="hint" id="searchinfo"></p>
+      </section>
+    </aside>
+  </main>
+
+  <footer>
+    <div class="scrub">
+      <div class="btns">
+        <button id="prev">&#9664;</button>
+        <button id="play">Play</button>
+        <button id="next">&#9654;</button>
+      </div>
+      <div class="track">
+        <div class="ticks" id="ticks"></div>
+        <div id="wins"></div>
+        <input type="range" id="range" min="0" max="100" value="0">
+      </div>
+      <div class="clock num" id="clock">&mdash;</div>
+    </div>
+  </footer>
+</div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const api = (p, q) => fetch(p + (q ? "?" + new URLSearchParams(q) : "")).then(r => r.json());
+
+const S = { init: null, seg: null, frame: 0, span: [0, 0], cams: [],
+            traj: null, playing: null, dets: {} };
+
+const fmtTime = f => {
+  const t = f / S.init.fps, m = Math.floor(t / 60);
+  return `${String(m).padStart(2, "0")}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+};
+const fmtRel = s => (s >= 0 ? "+" : "−") + Math.abs(s).toFixed(0) + "s";
+const pct = v => (v * 100).toFixed(1) + "%";
+
+/* ---------- boot ---------- */
+async function boot() {
+  S.init = await api("/api/init");
+  const sel = $("#seg");
+  S.init.segments.forEach(s => {
+    const o = document.createElement("option");
+    o.value = s.segment;
+    o.textContent = `${s.segment} — ${s.cameras.length} cameras, ` +
+                    `${s.n_taggable} searchable moments`;
+    sel.appendChild(o);
+  });
+  sel.onchange = () => setSegment(+sel.value);
+  // Default to the segment with the most searchable people. Picking by camera
+  // count lands on segment 1, where only 4.3% of frames contain anyone in the
+  // gallery -- the screen looks broken even though nothing is wrong.
+  const best = S.init.segments.slice().sort(
+    (a, b) => b.n_taggable - a.n_taggable)[0];
+  sel.value = best.segment;
+  setSegment(best.segment);
+}
+
+function setSegment(seg) {
+  stopPlay();
+  S.seg = seg;
+  const meta = S.init.segments.find(s => s.segment === seg);
+  S.cams = meta.cameras;
+  S.span = meta.span;
+  S.taggable = meta.taggable_frames || [];
+  S.traj = null;
+  $("#panel-traj").hidden = $("#panel-hyp").hidden = true;
+  $("#clear").disabled = true;
+  $("#status").textContent =
+    "Click any outlined person to tag them and reconstruct their trajectory.";
+  buildGrid();
+  buildTicks(meta);
+  const start = S.taggable.length ? S.taggable[0] : S.span[0];
+  const r = $("#range");
+  r.min = S.span[0]; r.max = S.span[1]; r.value = start;
+  if (!S.taggable.length) {
+    $("#status").textContent =
+      "This segment contains no people present in the searchable gallery.";
+  }
+  seek(start);
+}
+
+function buildGrid() {
+  const g = $("#grid");
+  g.innerHTML = "";
+  S.cams.forEach(c => {
+    const d = document.createElement("div");
+    d.className = "cam"; d.id = "cam" + c;
+    d.innerHTML = `<div class="bar"><span class="name">Camera ${c}</span>
+        <span class="meta num" id="meta${c}">&mdash;</span></div>
+      <div class="stage"><img id="img${c}" alt=""><div id="ov${c}"></div></div>`;
+    g.appendChild(d);
+  });
+}
+
+function buildTicks(meta) {
+  const t = $("#ticks");
+  t.innerHTML = "";
+  const span = S.span[1] - S.span[0] || 1;
+  const seen = new Set();
+  (meta.taggable_frames || []).forEach(f => {
+    const x = Math.round(((f - S.span[0]) / span) * 1000);
+    if (seen.has(x)) return;
+    seen.add(x);
+    const i = document.createElement("i");
+    i.style.left = (x / 10) + "%";
+    t.appendChild(i);
+  });
+}
+
+/* ---------- seeking ---------- */
+let seekToken = 0;
+async function seek(frame) {
+  S.frame = frame;
+  $("#clock").textContent = `frame ${frame}  ·  ${fmtTime(frame)}`;
+  const token = ++seekToken;
+  const data = await api("/api/detections", { seg: S.seg, frame });
+  if (token !== seekToken) return;           // a newer seek already landed
+  S.dets = {};
+  data.cameras.forEach(c => { S.dets[c.camera] = c; renderCam(c); });
+  paintTrajectoryMarks();
+}
+
+function renderCam(c) {
+  const el = $("#cam" + c.camera), img = $("#img" + c.camera),
+        ov = $("#ov" + c.camera), meta = $("#meta" + c.camera);
+  el.classList.remove("stale", "empty", "predicted", "onpath");
+  ov.innerHTML = "";
+  if (!c.name) {
+    img.removeAttribute("src"); el.classList.add("empty");
+    meta.textContent = "—"; return;
+  }
+  const url = "/api/frame?name=" + encodeURIComponent(c.name);
+  if (img.getAttribute("src") !== url) img.src = url;
+  const stale = c.stale_s || 0;
+  if (stale > 6) el.classList.add("stale");
+  const n = c.n_taggable || 0;
+  // A negative staleness means this camera has no footage yet at this point in
+  // the segment and we are showing its first frame. Saying "live" would be a lie.
+  let age;
+  if (stale < -0.5)      { age = "+" + (-stale).toFixed(0) + "s ahead"; el.classList.add("stale"); }
+  else if (stale < 1)    { age = "live"; }
+  else                   { age = "−" + stale.toFixed(0) + "s"; }
+  meta.textContent = age + "  ·  " + n + " searchable";
+
+  c.boxes.forEach(b => {
+    const d = document.createElement("div");
+    d.className = "box" + (b.taggable ? "" : " untaggable");
+    // Scale by THIS camera's native resolution. PRW is not uniform: camera 6 is
+    // 720x576 while every other camera is 1920x1080, so a global constant puts
+    // camera 6's boxes at 37% of their true x and 53% of their true y.
+    const FW = c.width || 1920, FH = c.height || 1080;
+    d.style.left   = (b.x / FW * 100) + "%";
+    d.style.top    = (b.y / FH * 100) + "%";
+    d.style.width  = (b.w / FW * 100) + "%";
+    d.style.height = (b.h / FH * 100) + "%";
+    d.title = b.taggable ? `person ${b.pid} — click to track`
+                         : `person ${b.pid} — not in the searchable gallery`;
+    d.dataset.pid = b.pid;
+    if (b.taggable) d.onclick = () => tag(c.camera, c.frame, b.pid);
+    ov.appendChild(d);
+  });
+  // The image is letterboxed by object-fit, so align the overlay to the picture.
+  img.onload = () => {
+    const r = img.getBoundingClientRect(), s = img.parentElement.getBoundingClientRect();
+    const nw = img.naturalWidth / img.naturalHeight;
+    let w = r.width, h = r.width / nw;
+    if (h > r.height) { h = r.height; w = r.height * nw; }
+    Object.assign(ov.style, {
+      position: "absolute", left: ((r.width - w) / 2) + "px",
+      top: ((r.height - h) / 2) + "px", width: w + "px", height: h + "px" });
+  };
+  if (img.complete) img.onload();
+}
+
+/* ---------- tagging ---------- */
+async function tag(cam, frame, pid) {
+  stopPlay();
+  $("#status").textContent = "Searching…";
+  const t = await api("/api/trajectory", { seg: S.seg, cam, frame, pid });
+  if (t.error) { $("#status").textContent = "Error: " + t.error; return; }
+  S.traj = t;
+  $("#clear").disabled = false;
+  $("#status").innerHTML =
+    `Tagged person <b>${pid}</b> on camera ${cam} at frame ${frame}. ` +
+    `Searched <b>${t.crops_searched}</b> of ${t.gallery_size} crops ` +
+    `(${(100 * t.crops_searched / t.gallery_size).toFixed(1)}%).`;
+  renderTimeline(t);
+  renderHypotheses(t);
+  paintTrajectoryMarks();
+}
+
+function renderTimeline(t) {
+  const tl = $("#timeline");
+  tl.innerHTML = "";
+  const evs = [];
+  t.backward.slice().reverse().forEach(h => evs.push({ ...h, kind: "past" }));
+  evs.push({ camera: t.tagged.camera, frame: t.tagged.frame, kind: "tag" });
+  t.forward.forEach(h => evs.push({ ...h, kind: "fut" }));
+
+  evs.forEach(e => {
+    const d = document.createElement("div");
+    d.className = "ev " + e.kind + (e.kind === "tag" ? " tag-row" : "");
+    const rel = e.kind === "tag" ? "0s"
+              : fmtRel((e.frame - t.tagged.frame) / S.init.fps);
+    let dt = "";
+    if (e.kind === "tag") {
+      dt = `<div class="dt">tagged here</div>`;
+    } else {
+      const v = e.correct === null ? ""
+        : (e.correct ? `<span class="verdict-ok">identity confirmed</span>`
+                     : `<span class="verdict-bad">different person</span>`);
+      dt = `<div class="dt num">p ${pct(e.probability)} · ` +
+           `topology ${pct(e.topology_prior)} · ` +
+           `ReID ${e.similarity == null ? "—" : e.similarity.toFixed(3)}</div>` +
+           (v ? `<div class="dt">${v}</div>` : "");
+    }
+    d.innerHTML = `<div class="hd"><b>Camera ${e.camera}</b>
+        <span class="t num">${rel}</span></div>
+      <div class="dt num">frame ${e.frame} · ${fmtTime(e.frame)}</div>${dt}`;
+    d.onclick = () => { $("#range").value = e.frame; seek(e.frame); };
+    d.style.cursor = "pointer";
+    tl.appendChild(d);
+  });
+
+  $("#stops").textContent =
+    `Backward: ${t.backward_stop}. Forward: ${t.forward_stop}.`;
+  $("#panel-traj").hidden = false;
+}
+
+function renderHypotheses(t) {
+  const tb = $("#hyp tbody");
+  tb.innerHTML = "";
+  const row = (label, p, topo, sim, muted) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${label}<div class="meter${muted ? " muted" : ""}">
+        <span style="width:${(p * 100).toFixed(1)}%"></span></div></td>
+      <td class="r num">${pct(p)}</td>
+      <td class="r num">${topo == null ? "—" : pct(topo)}</td>
+      <td class="r num">${sim == null ? "—" : sim.toFixed(3)}</td>`;
+    tb.appendChild(tr);
+  };
+  t.hypotheses.forEach(h => row(`Camera ${h.camera}`, h.probability,
+                                h.topology_only, h.similarity, false));
+  row("Does not reappear", t.p_not_found, null, null, true);
+  $("#searchinfo").textContent =
+    `Windows searched: ` + t.hypotheses.map(
+      h => `cam ${h.camera} ${h.window_s[0].toFixed(0)}–${h.window_s[1].toFixed(0)}s ` +
+           `(${h.n_candidates} crops)`).join("; ") + ".";
+  $("#panel-hyp").hidden = false;
+  drawWindows(t);
+}
+
+function drawWindows(t) {
+  const w = $("#wins");
+  w.innerHTML = "";
+  const span = S.span[1] - S.span[0] || 1;
+  t.hypotheses.forEach(h => {
+    const a = t.tagged.frame + h.window_s[0] * S.init.fps;
+    const b = t.tagged.frame + h.window_s[1] * S.init.fps;
+    const d = document.createElement("div");
+    d.className = "win";
+    d.style.left  = (((a - S.span[0]) / span) * 100) + "%";
+    d.style.width = (((b - a) / span) * 100) + "%";
+    d.title = `camera ${h.camera} search window`;
+    w.appendChild(d);
+  });
+}
+
+function paintTrajectoryMarks() {
+  if (!S.traj) return;
+  const t = S.traj;
+  const onPath = new Map();
+  t.backward.concat(t.forward).forEach(h => onPath.set(h.camera, h));
+  S.cams.forEach(c => {
+    const el = $("#cam" + c);
+    if (!el) return;
+    el.classList.toggle("predicted",
+      t.hypotheses.some(h => h.camera === c) && !onPath.has(c));
+    el.classList.toggle("onpath", onPath.has(c));
+  });
+  // Mark the tagged person and any confirmed sighting in the visible frames.
+  const hits = new Map();
+  hits.set(t.tagged.camera + ":" + t.tagged.frame, "tagged");
+  t.backward.concat(t.forward).forEach(h => hits.set(h.camera + ":" + h.frame, "hit"));
+  Object.values(S.dets).forEach(c => {
+    if (!c.name) return;
+    const cls = hits.get(c.camera + ":" + c.frame);
+    if (!cls) return;
+    document.querySelectorAll(`#ov${c.camera} .box`).forEach(b => {
+      if (+b.dataset.pid === t.tagged.pid) b.classList.add(cls);
+    });
+  });
+}
+
+/* ---------- transport ---------- */
+function allFrames() {
+  // Step between moments that contain a searchable person. Walking every frame
+  // file mostly lands on frames where there is nobody to click.
+  if (S.taggable && S.taggable.length) return S.taggable;
+  const meta = S.init.segments.find(s => s.segment === S.seg);
+  return [...new Set(Object.values(meta.frames).flat())].sort((a, b) => a - b);
+}
+function step(dir) {
+  const f = allFrames();
+  let j = f.findIndex(x => x > S.frame);
+  if (dir < 0) { j = f.filter(x => x < S.frame).length - 1; }
+  j = Math.max(0, Math.min(f.length - 1, j));
+  $("#range").value = f[j];
+  seek(f[j]);
+}
+function stopPlay() {
+  if (S.playing) { clearInterval(S.playing); S.playing = null; $("#play").textContent = "Play"; }
+}
+$("#play").onclick = () => {
+  if (S.playing) return stopPlay();
+  $("#play").textContent = "Pause";
+  S.playing = setInterval(() => {
+    const f = allFrames();
+    if (S.frame >= f[f.length - 1]) return stopPlay();
+    step(1);
+  }, 400);
+};
+$("#prev").onclick = () => { stopPlay(); step(-1); };
+$("#next").onclick = () => { stopPlay(); step(1); };
+$("#range").oninput = e => { stopPlay(); seek(+e.target.value); };
+$("#clear").onclick = () => {
+  S.traj = null;
+  $("#panel-traj").hidden = $("#panel-hyp").hidden = true;
+  $("#clear").disabled = true;
+  $("#wins").innerHTML = "";
+  $("#status").textContent =
+    "Click any outlined person to tag them and reconstruct their trajectory.";
+  seek(S.frame);
+};
+window.addEventListener("resize", () => S.cams.forEach(c => {
+  const img = $("#img" + c); if (img && img.complete && img.onload) img.onload();
+}));
+
+boot();
+</script>
+</body>
+</html>
